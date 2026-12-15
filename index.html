@@ -96,6 +96,7 @@ textarea{min-height:70px;resize:vertical}
 .dc:hover{outline:1px solid #94a3b8}.dc.presc{background:#dbeafe;color:#1d4ed8}.dc.legal{background:#fee2e2;color:#b91c1c}.dc.cw{box-shadow:inset 0 0 0 2px var(--acc)}.dc.sp{position:relative}.dc.sp::after{content:'';position:absolute;bottom:3px;left:50%;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:#f97316}.dc[data-out]{opacity:.25}.dc.today{box-shadow:inset 0 0 0 2px var(--acc);font-weight:800}.dc.ch{box-shadow:inset 0 0 0 2px #2563eb}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--sub);margin-bottom:12px}.legend span{display:inline-flex;align-items:center}.legend span::before{content:"";display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:6px;background:var(--c);box-shadow:var(--b,none)}
 .mobile-only{display:none}
+.syncbar{display:flex;justify-content:flex-end;align-items:center;gap:10px;margin:-12px 0 10px}.syncbar .sync-ic{display:inline-block;font-size:14px;line-height:1}.syncbar.spin .sync-ic{animation:sp 0.9s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
 @media (max-width:760px){
  .shell{flex-direction:column}.side{width:100%;height:auto;position:fixed;bottom:0;top:auto;flex-direction:row;z-index:40}
  .side .brand,.side-foot{display:none}.nav{display:flex;width:100%;justify-content:space-around}
@@ -109,12 +110,13 @@ textarea{min-height:70px;resize:vertical}
 <script>
 'use strict';
 /* =========================================================
-   SANEI 勤怠管理 ver.1（GitHub版 index.html）
+   SANEI 勤怠管理 ver.2（GitHub版 index.html）
    ・データ保存先：ローカル（このPCのブラウザ）または GAS＋スプレッドシート
    ・GASの専用リンク：index.html?gas=（GASのURL）で接続先を自動設定
    ========================================================= */
 const APP_VER='22';
-const APP_DISP='1'; /* 画面に出すバージョン（ver.0 から） */
+const APP_DISP='2';
+const AUTO_SYNC_MIN=3; /* 自動で読み直す間隔（分） */ /* 画面に出すバージョン（ver.0 から） */
 const LS_DATA='sanei_kintai_data_v4',LS_CONN='sanei_kintai_conn_v1',LS_SESS='sanei_kintai_sess_v3';
 
 /* ---------- 小物 ---------- */
@@ -631,7 +633,7 @@ function viewShell(content){
  return`<div class="shell"><aside class="side"><div class="brand"><span class="logo"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.6 12.3l2.3 2.3 4.5-4.8"/></svg></span><div><div class="b1">SANEI</div><div class="b2">勤怠管理</div></div><span style="margin-left:auto;align-self:flex-start;font-size:10px;color:#94a3b8;border:1px solid rgba(148,163,184,.35);border-radius:99px;padding:1px 7px;margin-top:2px">ver.${APP_DISP}</span></div>
 <nav class="nav">${nav.map(([k,l])=>`<a class="${S.view===k?'on':''}" onclick="App.go('${k}')">${svg(k)}<span>${l}</span>${k==='approvals'&&pc?`<span class="badge">${pc}</span>`:''}</a>`).join('')}</nav>
 <div class="side-foot"><div class="who">${esc(m.name)}<small>${esc(deptName(m.deptId))}${m.title?'・'+esc(m.title):''}${m.role==='admin'?'・管理者':''}</small></div><div class="row">${m.role==='admin'?'<button class="btn ghost sm" onclick="App.pinDialog()">PIN変更</button>':''}<button class="btn ghost sm" onclick="App.logout()">ログアウト</button></div></div></aside>
-<main class="main">${S.data.demo?'<div class="card" style="background:#fffbeb;padding:10px 16px;font-size:12px">デモの打刻データが入っています。本番で使うときは「管理 → データ・接続」で初期化してください（社員と承認ルールは残ります）。</div>':''}${content}</main></div>`;
+<main class="main"><div class="syncbar"><span id="sync-at" class="sub">${S.lastSync?"最終更新 "+pad(S.lastSync.getHours())+":"+pad(S.lastSync.getMinutes())+"（"+AUTO_SYNC_MIN+"分ごとに自動更新）":""}</span><button class="btn sm" id="sync-btn" onclick="App.refresh(true)" title="最新の状態に読み直します"><span class="sync-ic">⟳</span> 更新</button></div>${S.data.demo?'<div class="card" style="background:#fffbeb;padding:10px 16px;font-size:12px">デモの打刻データが入っています。本番で使うときは「管理 → データ・接続」で初期化してください（社員と承認ルールは残ります）。</div>':''}${content}</main></div>`;
 }
 
 /* ---------- 打刻のエラーチェック（今の月度の初日〜昨日。今日は退勤後） ---------- */
@@ -1040,9 +1042,18 @@ function exportName(ext,sel,key){if(sel==='all')return`勤務表_${key}_全員.$
 /* ---------- 操作 ---------- */
 const App={
  async login(){const code=v('lg-code'),name=v('lg-name'),pin=v('lg-pin');if((!code||!name)&&!pin)return toast('ユーザーIDと氏名を入力してください','err');
-  try{const r=await call('login',{code,name,pin});S.token=r.token;S.meId=r.meId;S.data=r.data;invalidate();S.view='home';localStorage.setItem(LS_SESS,JSON.stringify({token:S.token,meId:S.meId}));render();}catch(e){}},
+  try{const r=await call('login',{code,name,pin});S.token=r.token;S.meId=r.meId;S.data=r.data;invalidate();S.lastSync=new Date();S.view='home';localStorage.setItem(LS_SESS,JSON.stringify({token:S.token,meId:S.meId}));render();}catch(e){}},
  logout(){localStorage.removeItem(LS_SESS);S.token=null;S.meId=null;S.data=null;S.logs=null;render();},
- async reload(){S.data=await call('load');invalidate();render();},
+ async reload(){S.data=await call('load');invalidate();S.lastSync=new Date();render();},
+ async refresh(manual){
+  if(S.syncing||!S.token||!S.data)return;
+  if(!manual&&isEditing())return;
+  if(manual&&document.querySelector('#ad-table tr[data-dirty]')&&!confirm('保存していない変更があります。破棄して最新の状態に読み直しますか？'))return;
+  S.syncing=true;syncUI();
+  try{const d=await api('load');if(!manual&&isEditing()){S.syncing=false;syncUI();return;}
+   const y=window.scrollY;S.data=d;invalidate();S.lastSync=new Date();if(S.view==='admin'&&S.adminTab==='logs')S.logs=null;render();window.scrollTo(0,y);if(manual)toast('最新の状態にしました');}
+  catch(e){const m=e.message||String(e);if(/ログインし直/.test(m)){toast(m,'err');App.logout();}else if(manual)toast(m,'err');}
+  finally{S.syncing=false;syncUI();}},
  go(v){S.reqPre=null;S.view=v;S.period=null;if(v!=='timesheet')S.tsEmp=null;render();window.scrollTo(0,0);},
  close(){document.getElementById('modal').innerHTML='';},
  punchOut(noIn){if(!noIn)return App.punch('out');modal('出勤の打刻がありません','<p>出勤の打刻がありませんが退勤を打刻しますか？</p><p class="sub">退勤だけ記録されます。出勤の時刻は、あとで勤務表の「修正申請」から申請してください。</p>',`<button class="btn primary" onclick="App.close();App.punch('out')">退勤を打刻する</button>`);},
@@ -1186,6 +1197,19 @@ const App={
   csv(`申請一覧_${key}.csv`,rows);},
 };
 
+/* ---------- 自動更新 ---------- */
+function isEditing(){
+ if(document.getElementById('modal').innerHTML.trim())return true;
+ if(document.querySelector('#ad-table tr[data-dirty]'))return true;
+ const a=document.activeElement;if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.closest('.main'))return true;
+ if(S.view==='admin'&&['settings','cal'].indexOf(S.adminTab)>=0)return true;
+ if(S.view==='requests'){const r=document.getElementById('rq-reason');if(r&&r.value.trim())return true;}
+ return false;
+}
+function syncUI(){const b=document.querySelector('.syncbar');if(b)b.classList.toggle('spin',!!S.syncing);const t=document.getElementById('sync-at');if(t&&S.lastSync)t.textContent='最終更新 '+pad(S.lastSync.getHours())+':'+pad(S.lastSync.getMinutes())+'（'+AUTO_SYNC_MIN+'分ごとに自動更新）';}
+setInterval(()=>{if(S.token&&S.data&&document.visibilityState==='visible'&&(!S.lastSync||Date.now()-S.lastSync.getTime()>=AUTO_SYNC_MIN*60000))App.refresh(false);},30000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.token&&S.data&&S.lastSync&&Date.now()-S.lastSync.getTime()>=60000)App.refresh(false);});
+
 /* ---------- 起動 ---------- */
 /* インストール（PWA）用：サーバーで開いたときだけ自動更新の仕組みを登録 */
 if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').then(r=>r.update()).catch(()=>{});});}
@@ -1194,7 +1218,7 @@ if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){window.add
  if(g&&!BUILTIN_GAS_URL&&/^https:\/\/script\.google\.com\//.test(g)){Conn.set({mode:'gas',url:g});localStorage.removeItem(LS_SESS);q.delete('gas');history.replaceState(null,'',location.pathname+(q.toString()?'?'+q:''));}
  document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.target.id==='lg-code'||e.target.id==='lg-name'||e.target.id==='lg-pin'))App.login();if(e.key==='Escape')App.close();});
  setInterval(()=>{const el=document.getElementById('clock');if(el)el.textContent=nowHM();},1000);
- try{const ss=JSON.parse(localStorage.getItem(LS_SESS)||'null');if(ss&&ss.token){S.token=ss.token;S.meId=ss.meId;S.data=await api('load');invalidate();}}catch(e){S.token=null;S.meId=null;S.data=null;localStorage.removeItem(LS_SESS);}
+ try{const ss=JSON.parse(localStorage.getItem(LS_SESS)||'null');if(ss&&ss.token){S.token=ss.token;S.meId=ss.meId;S.data=await api('load');invalidate();S.lastSync=new Date();}}catch(e){S.token=null;S.meId=null;S.data=null;localStorage.removeItem(LS_SESS);}
  render();
 })();
 </script>
