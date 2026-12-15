@@ -109,11 +109,11 @@ textarea{min-height:70px;resize:vertical}
 <script>
 'use strict';
 /* =========================================================
-   SANEI 勤怠管理 21（GitHub版 index.html）
+   SANEI 勤怠管理 22（GitHub版 index.html）
    ・データ保存先：ローカル（このPCのブラウザ）または GAS＋スプレッドシート
    ・GASの専用リンク：index.html?gas=（GASのURL）で接続先を自動設定
    ========================================================= */
-const APP_VER='21';
+const APP_VER='22';
 const LS_DATA='sanei_kintai_data_v4',LS_CONN='sanei_kintai_conn_v1',LS_SESS='sanei_kintai_sess_v3';
 
 /* ---------- 小物 ---------- */
@@ -371,7 +371,7 @@ var CAL44={
 };
 function defaultSettings(){return{
  company:'株式会社サンエイ',closingDay:20,fyFirstPeriodMonth:9,
- stdStart:'09:00',stdEnd:'18:00',lunchStart:'12:00',lunchEnd:'13:00',otGraceMin:30,otUnitMin:15,
+ stdStart:'09:00',stdEnd:'18:00',lunchStart:'12:00',lunchEnd:'13:00',halfSplit:'14:00',otGraceMin:30,otUnitMin:15,
  legalHolidayWd:0,weeklyHolidays:[0,6],requireOtRequest:true,warnRatio:.8,
  limits:{month:45,year:360,spMonth:100,spAvg:80,spYear:720,spCount:6},
  companyHolidays:CAL44.hol.slice(),companyWorkdays:CAL44.work.slice(),
@@ -406,7 +406,7 @@ function shiftInfo(p,s,leave,a,b){
  const manual=p.breakMin!==null&&p.breakMin!==undefined&&p.breakMin!=='';
  let outMin=0;(p.outings||[]).forEach(o=>{if(!o||!o.o)return;let x=toMin(o.o);if(x<a)x+=1440;let y=o.b?toMin(o.b):b;if(y<x)y+=1440;outMin+=ov(x,y,a,b)-(manual||L1==null?0:ov(x,y,L1,L2));});
  outMin=Math.max(0,outMin);
- const baseStart=leave&&leave.type==='halfAM'?L2:toMin(s.stdStart),baseEnd=leave&&leave.type==='halfPM'?L1:toMin(s.stdEnd);
+ const HS=toMin(s.halfSplit||'14:00');const baseStart=leave&&leave.type==='halfAM'?HS:toMin(s.stdStart),baseEnd=leave&&leave.type==='halfPM'?HS:toMin(s.stdEnd);
  const late=Math.max(0,a-baseStart);
  return{L1,L2,manual,outMin,late,endAdj:baseEnd+late+outMin};
 }
@@ -609,13 +609,44 @@ ${c.mode==='local'?`<div class="hint">ユーザーIDと氏名でログインし�
 
 /* ---------- 画面：外枠 ---------- */
 function viewShell(content){
- const m=me();const nav=[['home','打刻'],['timesheet','勤務表'],['requests','申請'],['calendar','カレンダー']];
+ const m=me();const nav=[['home','ホーム'],['timesheet','勤務表'],['requests','申請'],['calendar','カレンダー']];
  if(isApprover())nav.push(['approvals','承認'],['overtime','36協定']);if(isAdmin())nav.push(['admin','管理']);
  const pc=isApprover()?pendingForMe().length:0;
  return`<div class="shell"><aside class="side"><div class="brand"><span class="logo"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.6 12.3l2.3 2.3 4.5-4.8"/></svg></span><div><div class="b1">SANEI</div><div class="b2">勤怠管理</div></div></div>
 <nav class="nav">${nav.map(([k,l])=>`<a class="${S.view===k?'on':''}" onclick="App.go('${k}')">${svg(k)}<span>${l}</span>${k==='approvals'&&pc?`<span class="badge">${pc}</span>`:''}</a>`).join('')}</nav>
 <div class="side-foot"><div class="who">${esc(m.name)}<small>${esc(deptName(m.deptId))}${m.title?'・'+esc(m.title):''}${m.role==='admin'?'・管理者':''}</small></div><div class="row">${m.role==='admin'?'<button class="btn ghost sm" onclick="App.pinDialog()">PIN変更</button>':''}<button class="btn ghost sm" onclick="App.logout()">ログアウト</button></div></div></aside>
 <main class="main">${S.data.demo?'<div class="card" style="background:#fffbeb;padding:10px 16px;font-size:12px">デモの打刻データが入っています。本番で使うときは「管理 → データ・接続」で初期化してください（社員と承認ルールは残ります）。</div>':''}${content}</main></div>`;
+}
+
+/* ---------- 打刻のエラーチェック（今の月度の初日〜昨日。今日は退勤後） ---------- */
+function myIssues(emp){
+ const s=st(),t=today(),key=periodKeyOf(t,s),{start}=periodRange(key,s);
+ const mine=S.data.punches.filter(p=>p.empId===emp.id).map(p=>p.date).sort();if(!mine.length)return[];
+ const from=[start,mine[0],s.checkFrom||''].sort().pop();
+ const reqs=S.data.requests.filter(r=>r.empId===emp.id&&(r.status==='pending'||r.status==='approved'));
+ const has=(d,types)=>reqs.some(r=>types.indexOf(r.type)>=0&&r.date<=d&&(r.dateTo||r.date)>=d);
+ const out=[];
+ for(let d=from;d<=t;d=addDays(d,1)){
+  const p=idx().get(emp.id+'|'+d),lv=leaveMap().get(emp.id+'|'+d),dk=dayKind(d,s);
+  if(d===t&&!(p&&p.out))continue;
+  if(dk.kind!=='work'){continue;}
+  if(lv&&!lv.half)continue;
+  if(has(d,['paid','substitute','special','absence']))continue;
+  const c=calcDay(p,d,s,lv);const fixing=has(d,['correction']);
+  if(!c.done){if(!fixing&&!has(d,['halfAM','halfPM']))out.push({d,type:'punch',msg:!p||(!p.in&&!p.out)?'打刻がありません':!p.in?'出勤の打刻がありません':'退勤の打刻がありません'});continue;}
+  const need=lv&&lv.half?240:480;
+  if(c.work<need&&!fixing&&!has(d,['halfAM','halfPM']))out.push({d,type:'short',msg:`実働が${need/60}時間に足りません（${fmtH(c.work)}）`});
+  if(c.ot>0&&!emp.noOtRequest&&!has(d,['overtime']))out.push({d,type:'ot',msg:`残業申請がありません（残業 ${fmtH(c.ot)}）`,from:hmOf(c.endAdj),to:p.out});
+ }
+ return out;
+}
+function issuesCard(emp){
+ const L=myIssues(emp);if(!L.length)return'';
+ return`<div style="margin-top:16px;border:1.5px solid #fca5a5;background:#fef2f2;border-radius:12px;padding:12px 16px">
+<div style="font-weight:800;color:#b91c1c;margin-bottom:6px">⚠ 確認が必要です（${L.length}件）</div>
+<div style="max-height:250px;overflow:auto">${L.map(x=>`<div style="display:flex;align-items:center;gap:10px;padding:5px 0;border-top:1px solid #fecaca;flex-wrap:wrap"><b style="min-width:76px">${fmtD(x.d)}</b><span style="flex:1;color:#7f1d1d">${esc(x.msg)}</span>
+${x.type==='ot'?`<button class="btn sm danger" onclick="App.fixOt('${x.d}','${x.from||''}','${x.to||''}')">残業申請する</button>`:`<button class="btn sm danger" onclick="App.editDay('${emp.id}','${x.d}')">打刻修正を申請</button>${x.type==='short'?`<button class="btn sm" onclick="App.fixLeave('${x.d}')">半休・休暇を申請</button>`:''}`}</div>`).join('')}</div>
+<div class="sub" style="margin-top:6px">申請すると、ここから消えて「最近の申請」に「承認待ち」で表示されます。</div></div>`;
 }
 
 /* ---------- 画面：打刻 ---------- */
@@ -626,7 +657,7 @@ function viewHome(){
  let todayEnd=null;if(p&&p.in&&dayKind(t,s).kind==='work'){const a0=toMin(p.in);let nowM=toMin(nowHM());if(nowM<a0)nowM+=1440;const si=shiftInfo(p,s,leaveMap().get(m.id+'|'+t),a0,p.out?Math.max(toMin(p.out)+(toMin(p.out)<a0?1440:0),a0):nowM);todayEnd={end:si.endAdj,shift:si.endAdj-toMin(s.stdEnd)};}
  const dk=dayKind(t,s),key=periodKeyOf(t,s),a=monthAgg(m.id,key),ev=eval36(m.id,key),pi=paidInfo(m);
  const greet=h<10?'おはようございます':h<18?'こんにちは':'お疲れさまです';
- const myReq=S.data.requests.filter(r=>r.empId===m.id).sort((x,y)=>String(y.createdAt).localeCompare(String(x.createdAt))).slice(0,5);
+ const myReq=S.data.requests.filter(r=>r.empId===m.id&&r.status!=='canceled').sort((x,y)=>(x.status==='pending'?0:1)-(y.status==='pending'?0:1)||String(y.createdAt).localeCompare(String(x.createdAt))).slice(0,6);
  const pc=isApprover()?pendingForMe().length:0;
  return`<div class="page-head"><div><h1>${greet}、${esc(m.name)}さん</h1><div class="sub">${esc(s.company)}　${esc(deptName(m.deptId))}</div></div><button class="btn sm mobile-only" onclick="App.logout()">ログアウト</button></div>
 <div class="card"><div class="punch"><div>
@@ -636,7 +667,7 @@ function viewHome(){
 ${todayEnd&&!(p&&p.out)?`<div class="sub" style="margin-top:8px">残業は <b>${hmOf(todayEnd.end+Number(s.otGraceMin||0))}</b> を過ぎて退勤するとつきます（${hmOf(todayEnd.end)}から${s.otUnitMin}分単位）${todayEnd.shift?`。遅れ・外出で定時が${todayEnd.shift}分後ろにずれています`:''}</div>`:''}
 <div class="row" style="margin-top:12px">${working&&!outNow?`<button class="btn" onclick="App.punch('goOut')">外出する</button>`:''}${outNow?`<button class="btn primary" onclick="App.punch('back')">戻った（帰社）</button><span class="chip warn">外出中</span>`:''}</div>
 ${overnight?`<div class="sub" style="margin-top:8px">昨日（${fmtD(yp.date)}）の退勤がまだです。退勤ボタンで昨日の退勤として記録します。</div>`:''}
-</div><div class="pbtns"><button class="pbtn in" ${p&&p.in?'disabled':''} onclick="App.punch('in')">出勤<small>${p&&p.in?'打刻済み':'タップで記録'}</small></button><button class="pbtn out" onclick="App.punchOut(${!(p&&p.in)&&!overnight?'true':'false'})">退勤<small>${p&&p.out?'再打刻できます':'タップで記録'}</small></button></div></div></div>
+</div><div class="pbtns"><button class="pbtn in" ${p&&p.in?'disabled':''} onclick="App.punch('in')">出勤<small>${p&&p.in?'打刻済み':'タップで記録'}</small></button><button class="pbtn out" onclick="App.punchOut(${!(p&&p.in)&&!overnight?'true':'false'})">退勤<small>${p&&p.out?'再打刻できます':'タップで記録'}</small></button></div></div>${issuesCard(m)}</div>
 ${pc?`<div class="card" style="display:flex;justify-content:space-between;align-items:center"><div><b>承認待ちの申請が ${pc} 件あります</b></div><button class="btn primary sm" onclick="App.go('approvals')">承認画面へ</button></div>`:''}
 <div class="grid g4" style="margin-bottom:16px">
 <div class="card stat"><div class="k">${periodLabel(key)}の出勤日数</div><div class="v">${a.days}<small>/ ${a.workdays}日</small></div></div>
@@ -694,7 +725,7 @@ function viewRequests(){
  const t=S.reqType;const rk=S.reqPeriod||periodKeyOf(today(),st());const RR=periodRange(rk,st());const mine=S.data.requests.filter(r=>r.empId===S.meId&&r.date<=RR.end&&(r.dateTo||r.date)>=RR.start).sort((x,y)=>String(x.date).localeCompare(String(y.date))||String(x.createdAt).localeCompare(String(y.createdAt)));
  const apInfo=m0.noApproval?'承認は不要です（申請するとすぐ承認済みになります）':`残業・打刻修正：${apNames(m0.approversQuick)||'未設定'}（誰か1人）　／　その他：${apNames(m0.approversAll)||'未設定'}（全員）`;
  return`<div class="page-head"><div><h1>申請</h1><div class="sub">承認者　${esc(apInfo)}</div></div></div>
-<div class="card"><h2>新しい申請</h2><div class="fg"><label class="f">種類<select id="rq-type" onchange="App.setReqType(this.value)">${Object.entries(REQ).filter(([k])=>!(k==='overtime'&&m0.noOtRequest)).map(([k,x])=>`<option value="${k}" ${k===t?'selected':''}>${x.label}</option>`).join('')}</select></label>${reqFields(t)}</div>
+<div class="card"><h2>新しい申請</h2><div class="fg"><label class="f">種類<select id="rq-type" onchange="App.setReqType(this.value)">${Object.entries(REQ).filter(([k])=>!(k==='overtime'&&m0.noOtRequest)).map(([k,x])=>`<option value="${k}" ${k===t?'selected':''}>${x.label}</option>`).join('')}</select></label>${reqFields(t,S.reqPre||undefined)}</div>
 <label class="f" style="margin-top:12px">理由・備考<textarea id="rq-reason" placeholder="${REQ[t].punch?'例：退勤の打刻を忘れたため':REQ[t].time?'例：○○処理場 施工図の提出対応':'例：私用のため'}"></textarea></label>
 <div style="margin-top:12px"><button class="btn primary" onclick="App.submitReq()">申請する</button></div></div>
 <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0">自分の申請<span class="sub" style="font-weight:400;margin-left:8px">${mine.length}件</span></h2>${periodNav(rk,'shiftReqPeriod')}</div>${mine.length?`<div class="tw"><table class="t"><thead><tr><th>申請日</th><th>種類</th><th>内容</th><th>理由</th><th>状態</th><th>承認者コメント</th><th></th></tr></thead><tbody>${mine.map(r=>`<tr><td>${r.createdAt?fmtD(ymd(new Date(r.createdAt))):''}</td><td>${esc(REQ[r.type]?REQ[r.type].label:r.type)}</td><td>${reqDetail(r)}</td><td>${esc(r.reason||'')}</td><td style="white-space:normal;min-width:180px">${stChip(r.status)}${r.status==='pending'?apProgress(r):''}</td><td>${esc(r.comment||'')}</td><td>${r.status==='pending'?`<button class="btn sm danger" onclick="App.cancelReq('${r.id}')">取り消す</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="empty">この月度の申請はありません</div>'}</div>`;
@@ -809,6 +840,7 @@ function adminSettings(){const s=st(),L=s.limits;const wdSel=(id,val)=>`<select 
 <label class="f">終業<input type="time" id="s-end" value="${s.stdEnd}"></label>
 <label class="f">昼休み 開始<input type="time" id="s-l1" value="${s.lunchStart}"></label>
 <label class="f">昼休み 終了<input type="time" id="s-l2" value="${s.lunchEnd}"></label>
+<label class="f">半休の区切り（午前／午後）<input type="time" id="s-half" value="${s.halfSplit||'14:00'}"></label>
 <label class="f">残業がつくまでの猶予（分）<input type="number" min="0" id="s-otg" value="${s.otGraceMin}"></label>
 <label class="f">残業の単位（分・切り捨て）<input type="number" min="1" id="s-otu" value="${s.otUnitMin}"></label>
 <label class="f">法定休日${wdSel('s-legal',s.legalHolidayWd)}</label></div>
@@ -986,7 +1018,7 @@ const App={
   try{const r=await call('login',{code,name,pin});S.token=r.token;S.meId=r.meId;S.data=r.data;invalidate();S.view='home';localStorage.setItem(LS_SESS,JSON.stringify({token:S.token,meId:S.meId}));render();}catch(e){}},
  logout(){localStorage.removeItem(LS_SESS);S.token=null;S.meId=null;S.data=null;S.logs=null;render();},
  async reload(){S.data=await call('load');invalidate();render();},
- go(v){S.view=v;S.period=null;if(v!=='timesheet')S.tsEmp=null;render();window.scrollTo(0,0);},
+ go(v){S.reqPre=null;S.view=v;S.period=null;if(v!=='timesheet')S.tsEmp=null;render();window.scrollTo(0,0);},
  close(){document.getElementById('modal').innerHTML='';},
  punchOut(noIn){if(!noIn)return App.punch('out');modal('出勤の打刻がありません','<p>出勤の打刻がありませんが退勤を打刻しますか？</p><p class="sub">退勤だけ記録されます。出勤の時刻は、あとで勤務表の「修正申請」から申請してください。</p>',`<button class="btn primary" onclick="App.close();App.punch('out')">退勤を打刻する</button>`);},
  async punch(kind){try{const rec=await call('punch',{kind},{in:'出勤を記録しました',out:'退勤を記録しました。お疲れさまでした',goOut:'外出を記録しました。いってらっしゃい',back:'戻りを記録しました'}[kind]);merge('punches',rec);render();}catch(e){}},
@@ -995,7 +1027,9 @@ const App={
  shiftExp(n){S.expPeriod=shiftKey(S.expPeriod||periodKeyOf(today(),st()),n);render();},
  setTsEmp(id){S.tsEmp=id;render();},
  openTs(id){S.view='timesheet';S.tsEmp=id;render();},
- setReqType(t){S.reqType=t;render();},
+ setReqType(t){S.reqType=t;S.reqPre=null;render();},
+ fixOt(d,from,to){S.reqType='overtime';S.reqPre={date:d,from:from,to:to};S.view='requests';render();window.scrollTo(0,0);toast('理由を入れて「申請する」を押してください');},
+ fixLeave(d){S.reqType='halfAM';S.reqPre={date:d};S.view='requests';render();window.scrollTo(0,0);toast('種類を選んで「申請する」を押してください');},
  fillCorr(){const d=v('rq-date');const p=idx().get(S.meId+'|'+d)||{};const a=document.getElementById('rq-in'),b=document.getElementById('rq-out'),c=document.getElementById('rq-brk');if(a)a.value=p.in||'';if(b)b.value=p.out||'';if(c)c.value=p.breakMin==null?'':p.breakMin;const o=document.getElementById('rq-outs');if(o)o.value=outText(p.outings);},
  buildReq(t){const def=REQ[t];const r={empId:S.meId,type:t,date:v('rq-date'),reason:v('rq-reason'),status:'pending'};
   if(!r.date)throw new Error('日付を入力してください');
@@ -1005,7 +1039,7 @@ const App={
   if(S.data.requests.some(x=>x.empId===S.meId&&x.type===t&&x.date===r.date&&x.status==='pending'))throw new Error('同じ日の同じ申請がすでに承認待ちです');
   return r;},
  async submitReq(){let r;try{r=App.buildReq(S.reqType);}catch(e){return toast(e.message,'err');}
-  try{const rec=await call('save',{coll:'requests',rec:r},'申請しました');merge('requests',rec);render();}catch(e){}},
+  try{const rec=await call('save',{coll:'requests',rec:r},'申請しました');S.reqPre=null;merge('requests',rec);render();}catch(e){}},
  async cancelReq(id){const r=S.data.requests.find(x=>x.id===id);if(!r||!confirm('この申請を取り消しますか？'))return;
   try{const rec=await call('save',{coll:'requests',rec:Object.assign({},r,{status:'canceled'})},'取り消しました');merge('requests',rec);render();}catch(e){}},
  async decide(id,status){const cm=v('cm-'+id);try{const r=await call('decide',{id,status,comment:cm},status==='approved'?'承認しました':'却下しました');merge('requests',r.request);if(r.punch)merge('punches',r.punch);render();}catch(e){}},
@@ -1070,7 +1104,7 @@ const App={
  resetCal(){S.cal=null;render();},
  applyNh(){const nh={};v('nh-text').split(/\n/).forEach(l=>{const m=l.trim().match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})\s*(.*)$/);if(m)nh[`${m[1]}-${pad(m[2])}-${pad(m[3])}`]=m[4]||'祝日';});S.cal.nh=nh;render();toast('反映しました。「カレンダーを保存」で確定します');},
  async saveCal(){const s=Object.assign({},st(),{companyHolidays:S.cal.hol.sort(),companyWorkdays:S.cal.work.sort(),nationalHolidays:S.cal.nh});try{const x=await call('save',{coll:'settings',rec:s},'カレンダーを保存しました');S.data.settings=x;invalidate();S.cal=null;render();}catch(e){}},
- async saveSettings(){const n=id=>Number(v(id));const s=Object.assign({},st(),{company:v('s-company'),closingDay:n('s-close'),fyFirstPeriodMonth:n('s-fy'),stdStart:v('s-start'),stdEnd:v('s-end'),lunchStart:v('s-l1'),lunchEnd:v('s-l2'),otGraceMin:n('s-otg'),otUnitMin:Math.max(1,n('s-otu')),legalHolidayWd:n('s-legal'),weeklyHolidays:[...document.querySelectorAll('.s-wh:checked')].map(x=>Number(x.value)),requireOtRequest:document.getElementById('s-otreq').checked,warnRatio:n('l-wr')/100,limits:{month:n('l-m'),year:n('l-y'),spYear:n('l-sy'),spMonth:n('l-sm'),spAvg:n('l-sa'),spCount:n('l-sc')}});
+ async saveSettings(){const n=id=>Number(v(id));const s=Object.assign({},st(),{company:v('s-company'),closingDay:n('s-close'),fyFirstPeriodMonth:n('s-fy'),stdStart:v('s-start'),stdEnd:v('s-end'),lunchStart:v('s-l1'),lunchEnd:v('s-l2'),halfSplit:v('s-half')||'14:00',otGraceMin:n('s-otg'),otUnitMin:Math.max(1,n('s-otu')),legalHolidayWd:n('s-legal'),weeklyHolidays:[...document.querySelectorAll('.s-wh:checked')].map(x=>Number(x.value)),requireOtRequest:document.getElementById('s-otreq').checked,warnRatio:n('l-wr')/100,limits:{month:n('l-m'),year:n('l-y'),spYear:n('l-sy'),spMonth:n('l-sm'),spAvg:n('l-sa'),spCount:n('l-sc')}});
   if(s.closingDay<0||s.closingDay>28)return toast('締め日は0〜28で入力してください','err');
   try{const x=await call('save',{coll:'settings',rec:s},'設定を保存しました');S.data.settings=x;invalidate();render();}catch(e){}},
  async loadLogs(){try{S.logs=await api('logs');}catch(e){S.logs=[];toast(e.message,'err');}render();},
