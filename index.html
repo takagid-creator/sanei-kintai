@@ -110,12 +110,12 @@ textarea{min-height:70px;resize:vertical}
 <script>
 'use strict';
 /* =========================================================
-   SANEI 勤怠管理 ver.0.0.0（GitHub版 index.html）
+   SANEI 勤怠管理 ver.0.0.1（GitHub版 index.html）
    ・データ保存先：ローカル（このPCのブラウザ）または GAS＋スプレッドシート
    ・GASの専用リンク：index.html?gas=（GASのURL）で接続先を自動設定
    ========================================================= */
 const APP_VER='22';
-const APP_DISP='0.0.0'; /* 次回から 0.0.1, 0.0.2 … と上げる */
+const APP_DISP='0.0.1'; /* 次回から 0.0.1, 0.0.2 … と上げる */
 const AUTO_SYNC_MIN=3; /* 自動で読み直す間隔（分） */ /* 画面に出すバージョン（ver.0 から） */
 const LS_DATA='sanei_kintai_data_v4',LS_CONN='sanei_kintai_conn_v1',LS_SESS='sanei_kintai_sess_v3';
 
@@ -486,7 +486,13 @@ function scopeEmps(){const m=me();const ids=scopeIds(S.data.emps,m);return sortE
 const sortEmps=a=>a.slice().sort((x,y)=>String(x.code).localeCompare(String(y.code),'ja',{numeric:true}));
 let IDX=null,LEAVE=null,EARLY=null,AGG=new Map();
 function earlyMap(){if(!EARLY){EARLY=new Set();((S.data&&S.data.requests)||[]).forEach(r=>{if(r.type==='earlyOt'&&r.status==='approved')EARLY.add(r.empId+'|'+r.date);});}return EARLY;}
-function invalidate(){IDX=null;LEAVE=null;EARLY=null;AGG=new Map();if(S.data&&S.data.settings&&!S.data.settings.lunchStart){const s=S.data.settings;if(s.stdStart==='08:30'&&s.stdEnd==='17:30'){s.stdStart='09:00';s.stdEnd='18:00';}s.lunchStart='12:00';s.lunchEnd='13:00';}if(S.data&&S.data.settings&&S.data.settings.otUnitMin==null){S.data.settings.otGraceMin=30;S.data.settings.otUnitMin=15;}}
+/* ---------- 前回のデータを先に表示（キャッシュ） ---------- */
+const LS_CACHE='sanei_kintai_cache_v1';let cacheTimer=null;
+function cacheOn(){return Conn.get().mode==='gas';}
+function saveCacheSoon(){if(!cacheOn()||!S.meId||!S.data)return;clearTimeout(cacheTimer);cacheTimer=setTimeout(()=>{try{localStorage.setItem(LS_CACHE,JSON.stringify({url:Conn.get().url,meId:S.meId,at:(S.lastSync||new Date()).toISOString(),data:S.data}));}catch(e){try{localStorage.removeItem(LS_CACHE);}catch(e2){}}},400);}
+function readCache(meId){if(!cacheOn())return null;try{const c=JSON.parse(localStorage.getItem(LS_CACHE)||'null');if(c&&c.meId===meId&&c.url===Conn.get().url&&c.data&&c.data.emps)return c;}catch(e){}return null;}
+function clearCache(){clearTimeout(cacheTimer);try{localStorage.removeItem(LS_CACHE);}catch(e){}}
+function invalidate(){saveCacheSoon();IDX=null;LEAVE=null;EARLY=null;AGG=new Map();if(S.data&&S.data.settings&&!S.data.settings.lunchStart){const s=S.data.settings;if(s.stdStart==='08:30'&&s.stdEnd==='17:30'){s.stdStart='09:00';s.stdEnd='18:00';}s.lunchStart='12:00';s.lunchEnd='13:00';}if(S.data&&S.data.settings&&S.data.settings.otUnitMin==null){S.data.settings.otGraceMin=30;S.data.settings.otUnitMin=15;}}
 function idx(){if(!IDX){IDX=new Map();S.data.punches.forEach(p=>IDX.set(p.empId+'|'+p.date,p));}return IDX;}
 function leaveMap(){if(!LEAVE){LEAVE=new Map();S.data.requests.forEach(r=>{const t=REQ[r.type];if(r.status!=='approved'||!t||!(t.leave||t.workchg))return;let d=r.date;const end=(t.range&&r.dateTo)||r.date;let g=0;while(d<=end&&g++<400){LEAVE.set(r.empId+'|'+d,{type:r.type,label:t.label.replace('（有給）',''),half:!!t.half,days:t.days||0,wc:!!t.workchg});d=addDays(d,1);}});}return LEAVE;}
 function monthAgg(empId,key){
@@ -1076,7 +1082,7 @@ function exportName(ext,sel,key){if(sel==='all')return`勤務表_${key}_全員.$
 const App={
  async login(){const code=v('lg-code'),name=v('lg-name'),pin=v('lg-pin');if((!code||!name)&&!pin)return toast('ユーザーIDと氏名を入力してください','err');
   try{const r=await call('login',{code,name,pin});S.token=r.token;S.meId=r.meId;S.data=r.data;invalidate();S.lastSync=new Date();S.view='home';localStorage.setItem(LS_SESS,JSON.stringify({token:S.token,meId:S.meId}));render();}catch(e){}},
- logout(){localStorage.removeItem(LS_SESS);S.token=null;S.meId=null;S.data=null;S.logs=null;render();},
+ logout(){localStorage.removeItem(LS_SESS);clearCache();S.fromCache=false;S.token=null;S.meId=null;S.data=null;S.logs=null;render();},
  async reload(){S.data=await call('load');invalidate();S.lastSync=new Date();render();},
  async refresh(manual){
   if(S.syncing||!S.token||!S.data)return;
@@ -1247,7 +1253,7 @@ function isEditing(){
  if(S.view==='requests'){const r=document.getElementById('rq-reason');if(r&&r.value.trim())return true;}
  return false;
 }
-function syncUI(){const b=document.querySelector('.syncbar');if(b)b.classList.toggle('spin',!!S.syncing);const t=document.getElementById('sync-at');if(t&&S.lastSync)t.textContent='最終更新 '+pad(S.lastSync.getHours())+':'+pad(S.lastSync.getMinutes())+'（'+AUTO_SYNC_MIN+'分ごとに自動更新）';}
+function syncUI(){const b=document.querySelector('.syncbar');if(b)b.classList.toggle('spin',!!S.syncing);const t=document.getElementById('sync-at');if(t&&S.syncing&&S.fromCache){t.textContent='前回のデータを表示中・最新を読み込み中…';}else if(t&&S.lastSync)t.textContent='最終更新 '+pad(S.lastSync.getHours())+':'+pad(S.lastSync.getMinutes())+'（'+AUTO_SYNC_MIN+'分ごとに自動更新）';}
 setInterval(()=>{if(S.token&&S.data&&document.visibilityState==='visible'&&(!S.lastSync||Date.now()-S.lastSync.getTime()>=AUTO_SYNC_MIN*60000))App.refresh(false);},30000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.token&&S.data&&S.lastSync&&Date.now()-S.lastSync.getTime()>=60000)App.refresh(false);});
 
@@ -1259,7 +1265,18 @@ if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){window.add
  if(g&&!BUILTIN_GAS_URL&&/^https:\/\/script\.google\.com\//.test(g)){Conn.set({mode:'gas',url:g});localStorage.removeItem(LS_SESS);q.delete('gas');history.replaceState(null,'',location.pathname+(q.toString()?'?'+q:''));}
  document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.target.id==='lg-code'||e.target.id==='lg-name'||e.target.id==='lg-pin'))App.login();if(e.key==='Escape')App.close();});
  setInterval(()=>{const el=document.getElementById('clock');if(el)el.textContent=nowHM();},1000);
- try{const ss=JSON.parse(localStorage.getItem(LS_SESS)||'null');if(ss&&ss.token){S.token=ss.token;S.meId=ss.meId;S.data=await api('load');invalidate();S.lastSync=new Date();}}catch(e){S.token=null;S.meId=null;S.data=null;localStorage.removeItem(LS_SESS);}
+ const ss=(()=>{try{return JSON.parse(localStorage.getItem(LS_SESS)||'null');}catch(e){return null;}})();
+ if(ss&&ss.token){
+  S.token=ss.token;S.meId=ss.meId;
+  const c=readCache(ss.meId);
+  if(c){S.data=c.data;S.lastSync=new Date(c.at);S.fromCache=true;IDX=null;LEAVE=null;EARLY=null;AGG=new Map();render();syncUI();}
+  S.syncing=true;syncUI();
+  try{const d=await api('load');const same=c&&JSON.stringify(d)===JSON.stringify(c.data);S.data=d;S.lastSync=new Date();S.fromCache=false;invalidate();if(!same||!c)render();}
+  catch(e){const m=e.message||String(e);
+   if(c&&!/ログインし直|セッション/.test(m)){toast('サーバーにつながりません。前回のデータを表示しています（打刻・申請はつながってから行ってください）','err');}
+   else{S.token=null;S.meId=null;S.data=null;localStorage.removeItem(LS_SESS);clearCache();}}
+  finally{S.syncing=false;syncUI();}
+ }
  render();
 })();
 </script>
