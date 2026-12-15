@@ -110,12 +110,12 @@ textarea{min-height:70px;resize:vertical}
 <script>
 'use strict';
 /* =========================================================
-   SANEI 勤怠管理 ver.4（GitHub版 index.html）
+   SANEI 勤怠管理 ver.0.0.0（GitHub版 index.html）
    ・データ保存先：ローカル（このPCのブラウザ）または GAS＋スプレッドシート
    ・GASの専用リンク：index.html?gas=（GASのURL）で接続先を自動設定
    ========================================================= */
 const APP_VER='22';
-const APP_DISP='4';
+const APP_DISP='0.0.0'; /* 次回から 0.0.1, 0.0.2 … と上げる */
 const AUTO_SYNC_MIN=3; /* 自動で読み直す間隔（分） */ /* 画面に出すバージョン（ver.0 から） */
 const LS_DATA='sanei_kintai_data_v4',LS_CONN='sanei_kintai_conn_v1',LS_SESS='sanei_kintai_sess_v3';
 
@@ -750,7 +750,7 @@ function viewTimesheet(){
   if(s.requireOtRequest&&c.done&&!emp.noOtRequest){const otNeed=c.dk.kind==='work'?(c.ot-(c.earlyOt||0))>0:c.work>0;const ty=c.dk.kind==='work'?'overtime':'holidayWork';if(otNeed&&!reqs.some(r=>r.date===d&&r.type===ty))chips.push(`<span class="chip warn">${c.dk.kind==='work'?'残業':'休日出勤'}申請なし</span>`);}
   if(p&&p.src==='修正申請')chips.push('<span class="chip">修正済</span>');
   const canAct=isAdmin()||empId===S.meId;
-  rows.push(`<tr class="${c.dk.kind!=='work'?c.dk.kind:''} ${d===t?'today':''}"><td class="d">${fmtD(d)}</td><td>${p&&p.in?p.in:''}</td><td>${p&&p.out?p.out:''}</td><td class="num" title="${esc(outText(p&&p.outings))}">${(p&&(p.outings||[]).length)?(c.done?fmtH(c.outMin):'外出中'):''}</td><td class="num">${c.done?c.brk:''}</td><td class="num"><b>${c.done?fmtH(c.work):''}</b></td><td class="num"><b style="color:var(--acc)">${c.ot?fmtH(c.ot):''}</b></td><td class="num">${c.overLaw?fmtH(c.overLaw):''}</td><td class="num">${c.holPresc?fmtH(c.holPresc):''}</td><td class="num">${c.holLegal?fmtH(c.holLegal):''}</td><td class="num">${c.night?fmtH(c.night):''}</td><td class="num">${c.late?fmtH(c.late):''}${c.late&&c.early?' / ':''}${c.early?fmtH(c.early):''}</td><td>${chips.join('')}${p&&p.note?`<span class="sub">${esc(p.note)}</span>`:''}</td><td>${canAct?`<button class="btn sm" onclick="App.editDay('${empId}','${d}')">${isAdmin()?'編集':'修正申請'}</button>`:''}</td></tr>`);
+  rows.push(`<tr class="${c.dk.kind!=='work'?c.dk.kind:''} ${d===t?'today':''}"><td class="d">${fmtD(d)}</td><td>${p&&p.in?p.in:''}</td><td>${p&&p.out?p.out:''}</td><td class="num" title="${esc(outText(p&&p.outings))}">${(p&&(p.outings||[]).length)?(c.done?fmtH(c.outMin):((p.outings||[]).some(o=>o.o&&!o.b)?'<span class="chip warn">外出中</span>':esc(outText(p.outings)))):''}</td><td class="num">${c.done?c.brk:''}</td><td class="num"><b>${c.done?fmtH(c.work):''}</b></td><td class="num"><b style="color:var(--acc)">${c.ot?fmtH(c.ot):''}</b></td><td class="num">${c.overLaw?fmtH(c.overLaw):''}</td><td class="num">${c.holPresc?fmtH(c.holPresc):''}</td><td class="num">${c.holLegal?fmtH(c.holLegal):''}</td><td class="num">${c.night?fmtH(c.night):''}</td><td class="num">${c.late?fmtH(c.late):''}${c.late&&c.early?' / ':''}${c.early?fmtH(c.early):''}</td><td>${chips.join('')}${p&&p.note?`<span class="sub">${esc(p.note)}</span>`:''}</td><td>${canAct?`<button class="btn sm" onclick="App.editDay('${empId}','${d}')">${isAdmin()?'編集':'修正申請'}</button>`:''}</td></tr>`);
  }
  const a=monthAgg(empId,key);
  return`<div class="page-head"><div><h1>勤務表</h1><div class="sub">${esc(emp.name)}（${esc(emp.code)}）　${esc(deptName(emp.deptId))}</div></div>
