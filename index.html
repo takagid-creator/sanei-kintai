@@ -109,11 +109,12 @@ textarea{min-height:70px;resize:vertical}
 <script>
 'use strict';
 /* =========================================================
-   SANEI 勤怠管理 22（GitHub版 index.html）
+   SANEI 勤怠管理 ver.0（GitHub版 index.html）
    ・データ保存先：ローカル（このPCのブラウザ）または GAS＋スプレッドシート
    ・GASの専用リンク：index.html?gas=（GASのURL）で接続先を自動設定
    ========================================================= */
 const APP_VER='22';
+const APP_DISP='0'; /* 画面に出すバージョン（ver.0 から） */
 const LS_DATA='sanei_kintai_data_v4',LS_CONN='sanei_kintai_conn_v1',LS_SESS='sanei_kintai_sess_v3';
 
 /* ---------- 小物 ---------- */
@@ -327,6 +328,16 @@ function adminDaysCore(d,me,rows){
  });
  return{data:{count:n},changes:changes};
 }
+function grantCore(d,me,empId,date,type,from,to){
+ if(me.role!=='admin')throw new Error('権限がありません');
+ if(['overtime','holidayWork','paid'].indexOf(type)<0)throw new Error('許可できない種類です');
+ const now=new Date().toISOString();const changes=[];
+ const pend=d.requests.filter(r=>r.empId===empId&&r.type===type&&r.status==='pending'&&r.date<=date&&(r.dateTo||r.date)>=date);
+ if(pend.length){pend.forEach(r=>{r.approvals=r.approvals||{};r.approvals['admin_'+me.id]={s:'approved',at:now,c:'管理者が許可',by:me.id};r.status='approved';r.decidedAt=now;r.approverId=me.id;changes.push(['requests',r]);});return{data:pend[0],changes:changes};}
+ if(d.requests.some(r=>r.empId===empId&&r.type===type&&r.status==='approved'&&r.date<=date&&(r.dateTo||r.date)>=date))throw new Error('すでに承認済みです');
+ const r={id:newId(),empId:empId,type:type,date:date,dateTo:date,from:from||'',to:to||'',reason:'管理者が許可',status:'approved',mode:'admin',approvers:[],approvals:{},createdAt:now,decidedAt:now,approverId:me.id,comment:'管理者が許可'};
+ d.requests.push(r);changes.push(['requests',r]);return{data:r,changes:changes};
+}
 function restoreCore(d,me,b,mode){
  if(me.role!=='admin')throw new Error('権限がありません');
  if(!b||!Array.isArray(b.emps)||!b.emps.length)throw new Error('バックアップに社員のデータがありません');
@@ -524,6 +535,7 @@ const Local={
  remove({token,coll,id}){return this.run(token,(d,m)=>removeCore(d,m,coll,id),()=>'削除 '+coll+' '+id);},
  decide({token,id,status,comment}){return this.run(token,(d,m)=>decideCore(d,m,id,status,comment),r=>(status==='approved'?'承認 ':'却下 ')+r.data.request.type+' '+r.data.request.date);},
  setPin({token,empId,pin}){return this.run(token,(d,m)=>setPinCore(d,m,empId,pin,sha256),()=>'PIN変更');},
+ grant({token,empId,date,type,from,to}){return this.run(token,(d,m)=>grantCore(d,m,empId,date,type,from,to),r=>'管理者許可 '+type+' '+date);},
  adminDays({token,rows}){return this.run(token,(d,m)=>adminDaysCore(d,m,rows),r=>'勤務データ修正 '+r.data.count+'件');},
  importEmps({token,rows}){return this.run(token,(d,m)=>importCore(d,m,rows,sha256),r=>'社員取込 追加'+r.data.added+' 更新'+r.data.updated);},
  logs({token}){const{d,m}=this.auth(token);if(m.role!=='admin')throw new Error('権限がありません');return d.logs.slice(-300).reverse();},
@@ -602,7 +614,7 @@ function viewLogin(){const c=Conn.get();return`<div class="login-wrap"><div clas
 <label class="f">ユーザーID（社員番号）<input id="lg-code" autocomplete="username" inputmode="numeric" placeholder="例：000025"></label>
 <label class="f">氏名<input id="lg-name" autocomplete="name" placeholder="例：高木 大輔（スペースはあってもなくてもOK）"></label>
 <label class="f">管理者PIN<input id="lg-pin" type="password" autocomplete="current-password" placeholder="一般の社員は空欄（管理者はPINだけでOK）"></label>
-<button class="btn primary block" onclick="App.login()">ログイン</button>
+<button class="btn primary block" onclick="App.login()">ログイン</button><div class="sub" style="text-align:right;margin-top:-6px">ver.${APP_DISP}</div>
 ${c.builtin?'':`<div class="conn">保存先：<b>${c.mode==='gas'?'共有サーバー（GAS＋スプレッドシート）':'このPCのブラウザ内（お試し用）'}</b>　<a href="#" onclick="App.connDialog();return false">変更</a></div>`}
 ${c.mode==='local'?`<div class="hint">ユーザーIDと氏名でログインします。<br>例：000025 ／ 高木 大輔<br>システム管理者：PIN欄に 0000 だけ入力（お試し用）</div>`:''}
 </div></div>`;}
@@ -612,7 +624,7 @@ function viewShell(content){
  const m=me();const nav=[['home','ホーム'],['timesheet','勤務表'],['requests','申請'],['calendar','カレンダー']];
  if(isApprover())nav.push(['approvals','承認'],['overtime','36協定']);if(isAdmin())nav.push(['admin','管理']);
  const pc=isApprover()?pendingForMe().length:0;
- return`<div class="shell"><aside class="side"><div class="brand"><span class="logo"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.6 12.3l2.3 2.3 4.5-4.8"/></svg></span><div><div class="b1">SANEI</div><div class="b2">勤怠管理</div></div></div>
+ return`<div class="shell"><aside class="side"><div class="brand"><span class="logo"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.6 12.3l2.3 2.3 4.5-4.8"/></svg></span><div><div class="b1">SANEI</div><div class="b2">勤怠管理</div></div><span style="margin-left:auto;align-self:flex-start;font-size:10px;color:#94a3b8;border:1px solid rgba(148,163,184,.35);border-radius:99px;padding:1px 7px;margin-top:2px">ver.${APP_DISP}</span></div>
 <nav class="nav">${nav.map(([k,l])=>`<a class="${S.view===k?'on':''}" onclick="App.go('${k}')">${svg(k)}<span>${l}</span>${k==='approvals'&&pc?`<span class="badge">${pc}</span>`:''}</a>`).join('')}</nav>
 <div class="side-foot"><div class="who">${esc(m.name)}<small>${esc(deptName(m.deptId))}${m.title?'・'+esc(m.title):''}${m.role==='admin'?'・管理者':''}</small></div><div class="row">${m.role==='admin'?'<button class="btn ghost sm" onclick="App.pinDialog()">PIN変更</button>':''}<button class="btn ghost sm" onclick="App.logout()">ログアウト</button></div></div></aside>
 <main class="main">${S.data.demo?'<div class="card" style="background:#fffbeb;padding:10px 16px;font-size:12px">デモの打刻データが入っています。本番で使うときは「管理 → データ・接続」で初期化してください（社員と承認ルールは残ります）。</div>':''}${content}</main></div>`;
@@ -794,7 +806,11 @@ function adminDays(){
   const p=idx().get(emp.id+'|'+d)||{};const lv=leaveMap().get(emp.id+'|'+d);const c=calcDay(p.in||p.out?p:null,d,s,lv);const dd=parseYmd(d);
   const multi=S.data.requests.some(r=>r.empId===emp.id&&r.status==='approved'&&REQ[r.type]&&REQ[r.type].leave&&r.date<=d&&(r.dateTo||r.date)>=d&&(r.dateTo||r.date)!==r.date);
   S.adRows.push({date:d,lv:lv?lv.type:'',multi});
-  const pc=pend.filter(r=>r.date<=d&&(r.dateTo||r.date)>=d).map(r=>`<span class="chip warn">${esc(REQ[r.type]?REQ[r.type].label:r.type)}申請中</span>`).join('');
+  const dayReq=S.data.requests.filter(r=>r.empId===emp.id&&(r.status==='pending'||r.status==='approved'||r.status==='rejected')&&r.date<=d&&(r.dateTo||r.date)>=d);
+  const pc=dayReq.map(r=>{const lb=esc((REQ[r.type]?REQ[r.type].label:r.type).replace('（有給）',''));return r.status==='pending'?`<span class="chip warn">${lb}・承認待ち</span><button class="btn sm ok" style="padding:1px 8px" onclick="App.adApprove('${r.id}')">許可</button>`:r.status==='approved'?`<span class="chip ok">${lb}・${r.mode==='admin'?'管理者許可':'承認済'}</span>`:`<span class="chip bad">${lb}・却下</span>`;}).join(' ');
+  const canOt=c.done&&c.dk.kind==='work'&&c.ot>0&&!dayReq.some(r=>r.type==='overtime'&&r.status!=='rejected'),canHw=c.done&&c.dk.kind!=='work'&&!dayReq.some(r=>r.type==='holidayWork'&&r.status!=='rejected'),canPaid=c.dk.kind==='work'&&!multi&&!(lv);
+  const grant=`<select id="ad-gr-${i}" onchange="App.adGrant(${i},this.value)" style="font-size:12px;padding:3px 6px;margin-left:4px"><option value="">＋許可を登録</option>${canOt?`<option value="overtime">残業申請</option>`:''}${canPaid?`<option value="paid">有給休暇</option>`:''}${canHw?`<option value="holidayWork">休日出勤申請</option>`:''}</select>`;
+  S.adRows[S.adRows.length-1].ot={from:c.done?hmOf(c.endAdj||0):'',to:p.out||''};S.adRows[S.adRows.length-1].hw={from:p.in||'',to:p.out||''};
   const inp=(id,val,extra)=>`<input id="ad-${id}-${i}" value="${esc(val==null?'':val)}" oninput="App.adDirty(${i})" ${extra||''}>`;
   rows+=`<tr id="ad-r-${i}" class="${c.dk.kind!=='work'?c.dk.kind:''} ${d===t?'today':''}"><td class="d">${dd.getMonth()+1}/${dd.getDate()}(${WD[dd.getDay()]})</td><td style="font-size:11px;color:var(--sub)">${c.dk.kind!=='work'?esc(c.dk.label):''}</td>
 <td>${inp('in',p.in,'type="time" style="width:108px"')}</td><td>${inp('out',p.out,'type="time" style="width:108px"')}</td>
@@ -802,7 +818,7 @@ function adminDays(){
 <td>${inp('outs',outText(p.outings),'placeholder="" title="外出した時間（複数はカンマ区切り）" style="width:140px"')}</td>
 <td><select id="ad-lv-${i}" onchange="App.adDirty(${i})" ${multi?'disabled title="期間の休暇申請に含まれています。変更は申請画面から行ってください"':''}><option value="">—</option>${['paid','halfAM','halfPM','substitute','special','absence'].map(k=>`<option value="${k}" ${lv&&lv.type===k?'selected':''}>${REQ[k].label.replace('（有給）','')}</option>`).join('')}</select></td>
 <td>${inp('note',p.note,'style="width:150px"')}</td>
-<td class="num" id="ad-w-${i}"><b>${c.done?fmtH(c.work):''}</b></td><td class="num" id="ad-o-${i}" style="color:var(--acc);font-weight:700">${c.ot?fmtH(c.ot):''}</td><td>${pc}</td></tr>`;
+<td class="num" id="ad-w-${i}"><b>${c.done?fmtH(c.work):''}</b></td><td class="num" id="ad-o-${i}" style="color:var(--acc);font-weight:700">${c.ot?fmtH(c.ot):''}</td><td style="white-space:normal;min-width:190px">${pc}${(canOt||canHw||canPaid)?grant:''}</td></tr>`;
  }
  return`<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:12px">
 <div class="row"><label class="f">社員<select onchange="App.adSetEmp(this.value)">${list.map(e=>`<option value="${e.id}" ${e.id===emp.id?'selected':''}>${esc(e.code)} ${esc(e.name)}</option>`).join('')}</select></label>${periodNav(key,'adShift')}</div>
@@ -1055,6 +1071,12 @@ const App={
  async savePin(empId){const a=v('pin1'),b=v('pin2');if(a!==b)return toast('2回の入力が一致しません','err');try{await call('setPin',{empId,pin:a},'PINを変更しました');App.close();}catch(e){}},
  adDirtyN(){return document.querySelectorAll('#ad-table tr[data-dirty]').length;},
  adConfirm(){return !App.adDirtyN()||confirm('保存していない変更があります。破棄してよろしいですか？');},
+ async adApprove(id){if(App.adDirtyN()&&!confirm('保存していない変更は破棄されます。許可してよろしいですか？'))return;try{await call('decide',{id,status:'approved',comment:'管理者が許可'},'許可しました');S.data=await api('load');invalidate();render();}catch(e){}},
+ async adGrant(i,type){if(!type)return;const R0=S.adRows[i];const lb={overtime:'残業申請',paid:'有給休暇',holidayWork:'休日出勤申請'}[type];
+  if(App.adDirtyN()&&!confirm('保存していない変更は破棄されます。続けますか？')){document.getElementById('ad-gr-'+i).value='';return;}
+  if(!confirm(fmtD(R0.date)+' に「'+lb+'」を管理者の許可として登録します。よろしいですか？')){document.getElementById('ad-gr-'+i).value='';return;}
+  const tm=type==='overtime'?R0.ot:type==='holidayWork'?R0.hw:{};
+  try{await call('grant',{empId:S.adEmp,date:R0.date,type,from:tm.from||'',to:tm.to||''},lb+'を許可しました');S.data=await api('load');invalidate();render();}catch(e){}},
  adOpen(id){S.adEmp=id;S.adminTab='days';render();window.scrollTo(0,0);},
  adSetEmp(id){if(!App.adConfirm()){render();return;}S.adEmp=id;render();},
  adShift(n){if(!App.adConfirm())return;S.adPeriod=shiftKey(S.adPeriod||periodKeyOf(today(),st()),n);render();},
