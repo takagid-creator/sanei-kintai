@@ -79,8 +79,9 @@ textarea{min-height:70px;resize:vertical}
 .fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
 #toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:80;display:flex;flex-direction:column;align-items:center;gap:12px;pointer-events:none;width:max-content;max-width:90vw}
 .toast{background:rgba(15,23,42,.94);color:#fff;padding:22px 34px;border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.3);max-width:720px;font-size:28px;font-weight:700;line-height:1.45;text-align:center;animation:tin .18s ease-out}@keyframes tin{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}.toast.err{background:#b91c1c}
-.busy{position:fixed;top:0;left:0;right:0;height:3px;z-index:70;background:linear-gradient(90deg,transparent,var(--acc2),#0ea5e9,transparent);background-size:200% 100%;animation:bz 1s linear infinite}
-@keyframes bz{from{background-position:200% 0}to{background-position:-200% 0}}
+.busy{position:fixed;inset:0;z-index:75;display:grid;place-items:center;background:rgba(255,255,255,.35);cursor:progress}
+.busy::after{content:"";width:58px;height:58px;border-radius:50%;border:6px solid rgba(13,148,136,.18);border-top-color:var(--acc);animation:spin .8s linear infinite;box-shadow:0 8px 24px rgba(15,23,42,.12);background:#fff}
+@keyframes spin{to{transform:rotate(360deg)}}
 .login-wrap{min-height:100vh;display:grid;place-items:center;background:radial-gradient(1200px 600px at 10% 0%,#ccfbf1 0,transparent 60%),radial-gradient(900px 500px at 100% 100%,#e0f2fe 0,transparent 60%),var(--bg);padding:16px}
 .login-card{width:min(390px,100%);background:#fff;border-radius:22px;padding:32px;box-shadow:0 30px 60px rgba(15,23,42,.12);display:flex;flex-direction:column;gap:14px}
 .login-card .brand{padding:0 0 8px}.login-card .brand .b1{color:var(--ink)}
@@ -110,12 +111,12 @@ textarea{min-height:70px;resize:vertical}
 <script>
 'use strict';
 /* =========================================================
-   SANEI 勤怠管理 ver.0.0.2（GitHub版 index.html）
+   SANEI 勤怠管理 ver.0.0.3（GitHub版 index.html）
    ・データ保存先：ローカル（このPCのブラウザ）または GAS＋スプレッドシート
    ・GASの専用リンク：index.html?gas=（GASのURL）で接続先を自動設定
    ========================================================= */
 const APP_VER='22';
-const APP_DISP='0.0.2'; /* 次回から 0.0.1, 0.0.2 … と上げる */
+const APP_DISP='0.0.3'; /* 次回から 0.0.1, 0.0.2 … と上げる */
 const AUTO_SYNC_MIN=3; /* 自動で読み直す間隔（分） */ /* 画面に出すバージョン（ver.0 から） */
 const LS_DATA='sanei_kintai_data_v4',LS_CONN='sanei_kintai_conn_v1',LS_SESS='sanei_kintai_sess_v3';
 
@@ -233,6 +234,7 @@ function saveCore(d,me,coll,rec,H){
    if(!admin&&rec.empId!==me.id)throw new Error('他の人の申請は作成できません');
    const emp=d.emps.find(e=>e.id===rec.empId);if(!emp)throw new Error('社員が見つかりません');
    if((rec.type==='overtime'||rec.type==='earlyOt')&&emp.noOtRequest)throw new Error('この社員は残業申請の対象外です');
+   if(rec.type!=='cancel'&&rec.type!=='correction'&&d.requests.some(x=>x.empId===rec.empId&&x.type===rec.type&&x.date===rec.date&&x.status==='pending'))throw new Error('同じ日の同じ申請がすでに承認待ちです');
    if(rec.type==='cancel'){
     const tg=d.requests.find(x=>x.id===rec.targetId);
     if(!tg||tg.empId!==rec.empId)throw new Error('取り消す申請が見つかりません');
@@ -356,6 +358,13 @@ function grantCore(d,me,empId,date,type,from,to){
  if(d.requests.some(r=>r.empId===empId&&r.type===type&&r.status==='approved'&&r.date<=date&&(r.dateTo||r.date)>=date))throw new Error('すでに承認済みです');
  const r={id:newId(),empId:empId,type:type,date:date,dateTo:date,from:from||'',to:to||'',reason:'管理者が許可',status:'approved',mode:'admin',approvers:[],approvals:{},createdAt:now,decidedAt:now,approverId:me.id,comment:'管理者が許可'};
  d.requests.push(r);changes.push(['requests',r]);return{data:r,changes:changes};
+}
+function wipeCore(d,me){
+ if(me.role!=='admin')throw new Error('権限がありません');
+ const n={punches:d.punches.length,requests:d.requests.length};
+ const changes=[];d.punches.slice().forEach(p=>changes.push(['-punches',p.id]));d.requests.slice().forEach(r=>changes.push(['-requests',r.id]));
+ d.punches.length=0;d.requests.length=0;if(d.settings&&d.settings.dailyNote){d.settings.dailyNote=null;changes.push(['settings',d.settings]);}
+ return{data:n,changes:changes};
 }
 function restoreCore(d,me,b,mode){
  if(me.role!=='admin')throw new Error('権限がありません');
@@ -567,6 +576,7 @@ const Local={
  remove({token,coll,id}){return this.run(token,(d,m)=>removeCore(d,m,coll,id),()=>'削除 '+coll+' '+id);},
  decide({token,id,status,comment}){return this.run(token,(d,m)=>decideCore(d,m,id,status,comment),r=>(status==='approved'?'承認 ':'却下 ')+r.data.request.type+' '+r.data.request.date);},
  setPin({token,empId,pin}){return this.run(token,(d,m)=>setPinCore(d,m,empId,pin,sha256),()=>'PIN変更');},
+ wipeAll({token,password}){if(password!=='zennbukesu')throw new Error('パスワードが違います');return this.run(token,(d,m)=>wipeCore(d,m),r=>'全データ削除 打刻'+r.data.punches+'件・申請'+r.data.requests+'件');},
  grant({token,empId,date,type,from,to}){return this.run(token,(d,m)=>grantCore(d,m,empId,date,type,from,to),r=>'管理者許可 '+type+' '+date);},
  adminDays({token,rows}){return this.run(token,(d,m)=>adminDaysCore(d,m,rows),r=>'勤務データ修正 '+r.data.count+'件');},
  importEmps({token,rows}){return this.run(token,(d,m)=>importCore(d,m,rows,sha256),r=>'社員取込 追加'+r.data.added+' 更新'+r.data.updated);},
@@ -658,7 +668,7 @@ function viewShell(content){
  const pc=isApprover()?pendingForMe().length:0;
  return`<div class="shell"><aside class="side"><div class="brand"><span class="logo"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M8.6 12.3l2.3 2.3 4.5-4.8"/></svg></span><div><div class="b1">SANEI</div><div class="b2">勤怠管理</div></div><span style="margin-left:auto;align-self:flex-start;font-size:10px;color:#94a3b8;border:1px solid rgba(148,163,184,.35);border-radius:99px;padding:1px 7px;margin-top:2px">ver.${APP_DISP}</span></div>
 <nav class="nav">${nav.map(([k,l])=>`<a class="${S.view===k?'on':''}" onclick="App.go('${k}')">${svg(k)}<span>${l}</span>${k==='approvals'&&pc?`<span class="badge">${pc}</span>`:''}</a>`).join('')}</nav>
-<div class="side-foot"><div class="who">${esc(m.name)}<small>${esc(deptName(m.deptId))}${m.title?'・'+esc(m.title):''}${m.role==='admin'?'・管理者':''}</small></div><div class="row">${m.role==='admin'?'<button class="btn ghost sm" onclick="App.pinDialog()">PIN変更</button>':''}<button class="btn ghost sm" onclick="App.logout()">ログアウト</button></div></div></aside>
+<div class="side-foot"><div class="who">${esc(m.name)}<small>${esc(deptName(m.deptId))}${m.title?'・'+esc(m.title):''}${m.role==='admin'?'・管理者':''}</small></div><div class="row">${m.role==='admin'?'<button class="btn ghost sm" onclick="App.pinDialog()">PIN変更</button>':''}<button class="btn ghost sm" onclick="App.logout()">ログアウト</button></div>${m.role==='admin'?'<button class="btn sm" style="margin-top:10px;width:100%;background:transparent;border-color:#f87171;color:#fca5a5" onclick="App.wipeDialog()">全データを削除（テスト用）</button>':''}</div></aside>
 <main class="main"><div class="syncbar"><span id="sync-at" class="sub">${S.lastSync?"最終更新 "+pad(S.lastSync.getHours())+":"+pad(S.lastSync.getMinutes())+"（"+AUTO_SYNC_MIN+"分ごとに自動更新）":""}</span><button class="btn sm" id="sync-btn" onclick="App.refresh(true)" title="最新の状態に読み直します"><span class="sync-ic">⟳</span> 更新</button></div>${S.data.demo?'<div class="card" style="background:#fffbeb;padding:10px 16px;font-size:12px">デモの打刻データが入っています。本番で使うときは「管理 → データ・接続」で初期化してください（社員と承認ルールは残ります）。</div>':''}${content}</main></div>`;
 }
 
@@ -982,7 +992,8 @@ function toast(msg,type){const el=document.createElement('div');el.className='to
 function busy(on){S.busy+=on?1:-1;document.getElementById('busy').className=S.busy>0?'busy':'';}
 function modal(title,body,buttons){document.getElementById('modal').innerHTML=`<div class="mask" onclick="if(event.target===this)App.close()"><div class="mbox"><h3>${title}</h3>${body}<div class="mfoot">${buttons||''}<button class="btn" onclick="App.close()">閉じる</button></div></div></div>`;}
 function merge(coll,rec){const arr=S.data[coll];const i=arr.findIndex(x=>x.id===rec.id);if(i>=0)arr[i]=rec;else arr.push(rec);invalidate();}
-async function call(action,p,ok){busy(true);try{const r=await api(action,p);if(ok)toast(ok);return r;}catch(e){toast(e.message||String(e),'err');throw e;}finally{busy(false);}}
+const READ_ACTIONS=['load','logs','exportAll','ping'];
+async function call(action,p,ok){const w=READ_ACTIONS.indexOf(action)<0;if(w&&S.writing){toast('処理中です。少しお待ちください');throw new Error('busy');}if(w)S.writing=true;busy(true);try{const r=await api(action,p);if(ok)toast(ok);return r;}catch(e){if(e.message!=='busy')toast(e.message||String(e),'err');throw e;}finally{if(w)S.writing=false;busy(false);}}
 function csv(name,rows){const body=rows.map(r=>r.map(x=>{x=x==null?'':String(x);return/[",\n]/.test(x)?'"'+x.replace(/"/g,'""')+'"':x;}).join(',')).join('\r\n');const blob=new Blob(['﻿'+body],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
 function parseCSV(text){const rows=[];let row=[],f='',q=false;text=text.replace(/^﻿/,'');for(let i=0;i<text.length;i++){const c=text[i];if(q){if(c==='"'){if(text[i+1]==='"'){f+='"';i++;}else q=false;}else f+=c;}else if(c==='"')q=true;else if(c===','){row.push(f);f='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f='';}else f+=c;}if(f||row.length){row.push(f);rows.push(row);}return rows.filter(r=>r.some(x=>x.trim()));}
 
@@ -1107,6 +1118,9 @@ const App={
  close(){document.getElementById('modal').innerHTML='';},
  async saveNote(clear){const text=clear?'':v('note-text');if(!clear&&!text)return toast('お知らせを入力してください','err');const s=Object.assign({},st(),{dailyNote:text?{date:today(),text,by:me().name,at:new Date().toISOString()}:null});
   try{const x=await call('save',{coll:'settings',rec:s},clear?'お知らせを消しました':'お知らせを表示しました');S.data.settings=x;invalidate();render();}catch(e){}},
+ wipeDialog(){modal('全データを削除（テスト用）',`<p>テスト運用で入ったデータを消します。</p><div class="hint"><b>消えるもの</b>：全社員の打刻、すべての申請（承認待ち・承認済みも）、今日のお知らせ<br><b>残るもの</b>：社員・承認ルール・部署・設定・会社カレンダー・操作ログ</div><p class="sub" style="color:#b91c1c;font-weight:700">元に戻せません。必要なら先に「管理 → データ・接続」でCSVバックアップを取ってください。</p><label class="f">削除用パスワード（スプレッドシートの「config」シートで設定）<input type="password" id="wipe-pw" autocomplete="off"></label>`,`<button class="btn danger" onclick="App.doWipe()">全データを削除する</button>`);},
+ async doWipe(){const pw=v('wipe-pw');if(!pw)return toast('パスワードを入力してください','err');if(!confirm('本当に全社員の打刻と申請をすべて削除しますか？'))return;
+  try{const r=await call('wipeAll',{password:pw});App.close();clearCache();S.data=await api('load');invalidate();S.lastSync=new Date();render();toast(`削除しました（打刻 ${r.punches}件・申請 ${r.requests}件）`);}catch(e){}},
  punchOut(noIn){if(!noIn)return App.punch('out');modal('出勤の打刻がありません','<p>出勤の打刻がありませんが退勤を打刻しますか？</p><p class="sub">退勤だけ記録されます。出勤の時刻は、あとで勤務表の「修正申請」から申請してください。</p>',`<button class="btn primary" onclick="App.close();App.punch('out')">退勤を打刻する</button>`);},
  async punch(kind){try{const rec=await call('punch',{kind},{in:'出勤を記録しました',out:'退勤を記録しました。お疲れさまでした',goOut:'外出を記録しました。いってらっしゃい',back:'戻りを記録しました'}[kind]);merge('punches',rec);render();}catch(e){}},
  shiftPeriod(n){S.period=shiftKey(S.period||periodKeyOf(today(),st()),n);render();},
