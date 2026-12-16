@@ -77,8 +77,8 @@ textarea{min-height:70px;resize:vertical}
 .mbox{background:#fff;border-radius:16px;width:min(580px,100%);max-height:90vh;overflow:auto;padding:22px;box-shadow:0 30px 60px rgba(0,0,0,.25)}
 .mbox h3{margin:0 0 14px}.mfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-#toast{position:fixed;right:20px;bottom:20px;z-index:60;display:flex;flex-direction:column;gap:8px}
-.toast{background:#0f172a;color:#fff;padding:11px 16px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.2);max-width:360px}.toast.err{background:#b91c1c}
+#toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:80;display:flex;flex-direction:column;align-items:center;gap:12px;pointer-events:none;width:max-content;max-width:90vw}
+.toast{background:rgba(15,23,42,.94);color:#fff;padding:22px 34px;border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.3);max-width:720px;font-size:28px;font-weight:700;line-height:1.45;text-align:center;animation:tin .18s ease-out}@keyframes tin{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}.toast.err{background:#b91c1c}
 .busy{position:fixed;top:0;left:0;right:0;height:3px;z-index:70;background:linear-gradient(90deg,transparent,var(--acc2),#0ea5e9,transparent);background-size:200% 100%;animation:bz 1s linear infinite}
 @keyframes bz{from{background-position:200% 0}to{background-position:-200% 0}}
 .login-wrap{min-height:100vh;display:grid;place-items:center;background:radial-gradient(1200px 600px at 10% 0%,#ccfbf1 0,transparent 60%),radial-gradient(900px 500px at 100% 100%,#e0f2fe 0,transparent 60%),var(--bg);padding:16px}
@@ -101,7 +101,7 @@ textarea{min-height:70px;resize:vertical}
  .shell{flex-direction:column}.side{width:100%;height:auto;position:fixed;bottom:0;top:auto;flex-direction:row;z-index:40}
  .side .brand,.side-foot{display:none}.nav{display:flex;width:100%;justify-content:space-around}
  .nav a{flex-direction:column;gap:2px;font-size:10px;padding:8px 2px;margin:0;flex:1}
- #toast{bottom:84px;right:12px;left:12px}.main{padding:16px 14px 92px}.clock{font-size:44px}.pbtn{width:124px;height:124px}.mobile-only{display:inline-block}
+.main{padding:16px 14px 92px}.clock{font-size:44px}.pbtn{width:124px;height:124px}.mobile-only{display:inline-block}
 }
 </style>
 </head>
@@ -110,12 +110,12 @@ textarea{min-height:70px;resize:vertical}
 <script>
 'use strict';
 /* =========================================================
-   SANEI 勤怠管理 ver.0.0.1（GitHub版 index.html）
+   SANEI 勤怠管理 ver.0.0.2（GitHub版 index.html）
    ・データ保存先：ローカル（このPCのブラウザ）または GAS＋スプレッドシート
    ・GASの専用リンク：index.html?gas=（GASのURL）で接続先を自動設定
    ========================================================= */
 const APP_VER='22';
-const APP_DISP='0.0.1'; /* 次回から 0.0.1, 0.0.2 … と上げる */
+const APP_DISP='0.0.2'; /* 次回から 0.0.1, 0.0.2 … と上げる */
 const AUTO_SYNC_MIN=3; /* 自動で読み直す間隔（分） */ /* 画面に出すバージョン（ver.0 から） */
 const LS_DATA='sanei_kintai_data_v4',LS_CONN='sanei_kintai_conn_v1',LS_SESS='sanei_kintai_sess_v3';
 
@@ -704,6 +704,16 @@ ${x.type==='leavework'?`${x.reqId?`<button class="btn sm danger" onclick="App.re
 <div class="sub" style="margin-top:6px">申請すると、ここから消えて「最近の申請」に「承認待ち」で表示されます。</div></div>`;
 }
 
+/* ---------- 今日のお知らせ（管理者が書き、全員のホームにその日だけ表示） ---------- */
+function noteBox(s,t){
+ const n=s.dailyNote&&s.dailyNote.date===t?s.dailyNote:null;
+ if(isAdmin())return`<div style="flex:1;max-width:460px;min-width:240px"><div style="font-size:12px;font-weight:700;color:var(--sub);margin-bottom:4px">📢 今日のお知らせ（全員のホームに今日だけ表示）</div>
+<textarea id="note-text" style="width:100%;min-height:64px" placeholder="例：本日16時から全体会議です">${esc(n?n.text:'')}</textarea>
+<div class="row" style="margin-top:6px;justify-content:flex-end">${n?'<button class="btn sm" onclick="App.saveNote(true)">消す</button>':''}<button class="btn sm primary" onclick="App.saveNote(false)">表示する</button></div></div>`;
+ if(!n||!n.text)return'';
+ return`<div style="flex:1;max-width:520px;min-width:240px;background:#fffbeb;border:1.5px solid #fcd34d;border-radius:14px;padding:12px 16px"><div style="font-size:12px;font-weight:800;color:#b45309;margin-bottom:4px">📢 今日のお知らせ</div><div style="font-size:15px;white-space:pre-wrap;line-height:1.6">${esc(n.text)}</div></div>`;
+}
+
 /* ---------- 画面：打刻 ---------- */
 function viewHome(){
  const m=me(),s=st(),t=today(),h=new Date().getHours();
@@ -722,7 +732,7 @@ function viewHome(){
 ${todayEnd&&!(p&&p.out)?`<div class="sub" style="margin-top:8px">残業は <b>${hmOf(todayEnd.end+Number(s.otGraceMin||0))}</b> を過ぎて退勤するとつきます（${hmOf(todayEnd.end)}から${s.otUnitMin}分単位）${todayEnd.shift?`。遅れ・外出で定時が${todayEnd.shift}分後ろにずれています`:''}</div>`:''}
 <div class="row" style="margin-top:12px">${working&&!outNow?`<button class="btn" onclick="App.punch('goOut')">外出する</button>`:''}${outNow?`<button class="btn primary" onclick="App.punch('back')">戻った（帰社）</button><span class="chip warn">外出中</span>`:''}</div>
 ${overnight?`<div class="sub" style="margin-top:8px">昨日（${fmtD(yp.date)}）の退勤がまだです。退勤ボタンで昨日の退勤として記録します。</div>`:''}
-</div><div class="pbtns"><button class="pbtn in" ${p&&p.in?'disabled':''} onclick="App.punch('in')">出勤<small>${p&&p.in?'打刻済み':'タップで記録'}</small></button><button class="pbtn out" onclick="App.punchOut(${!(p&&p.in)&&!overnight?'true':'false'})">退勤<small>${p&&p.out?'再打刻できます':'タップで記録'}</small></button></div></div>${issuesCard(m)}</div>
+</div>${noteBox(s,t)}<div class="pbtns"><button class="pbtn in" ${p&&p.in?'disabled':''} onclick="App.punch('in')">出勤<small>${p&&p.in?'打刻済み':'タップで記録'}</small></button><button class="pbtn out" onclick="App.punchOut(${!(p&&p.in)&&!overnight?'true':'false'})">退勤<small>${p&&p.out?'再打刻できます':'タップで記録'}</small></button></div></div>${issuesCard(m)}</div>
 ${pc?`<div class="card" style="display:flex;justify-content:space-between;align-items:center"><div><b>承認待ちの申請が ${pc} 件あります</b></div><button class="btn primary sm" onclick="App.go('approvals')">承認画面へ</button></div>`:''}
 <div class="grid g4" style="margin-bottom:16px">
 <div class="card stat"><div class="k">${periodLabel(key)}の出勤日数</div><div class="v">${a.days}<small>/ ${a.workdays}日</small></div></div>
@@ -852,8 +862,8 @@ function adminDays(){
   S.adRows.push({date:d,lv:lv&&!lv.wc?lv.type:'',multi:multi||!!(lv&&lv.wc)});
   const dayReq=S.data.requests.filter(r=>r.empId===emp.id&&(r.status==='pending'||r.status==='approved'||r.status==='rejected')&&r.date<=d&&(r.dateTo||r.date)>=d);
   const pc=dayReq.map(r=>{const lb=esc((REQ[r.type]?REQ[r.type].label:r.type).replace('（有給）',''));return r.status==='pending'?`<span class="chip warn">${lb}・承認待ち</span><button class="btn sm ok" style="padding:1px 8px" onclick="App.adApprove('${r.id}')">許可</button>`:r.status==='approved'?`<span class="chip ok">${lb}・${r.mode==='admin'?'管理者許可':'承認済'}</span>`:`<span class="chip bad">${lb}・却下</span>`;}).join(' ');
-  const EOa=toMin(s.earlyOtEnd||'08:00'),inA=p.in?toMin(p.in):9999;const canEarly=c.dk.kind==='work'&&inA<EOa&&!dayReq.some(r=>r.type==='earlyOt'&&r.status!=='rejected'),canWc=c.dk.kind==='work'&&!lv&&!dayReq.some(r=>r.type==='workChange'&&r.status!=='rejected');
-  const canOt=c.done&&c.dk.kind==='work'&&(c.ot-(c.earlyOt||0))>0&&!dayReq.some(r=>r.type==='overtime'&&r.status!=='rejected'),canHw=c.done&&c.dk.kind!=='work'&&!dayReq.some(r=>r.type==='holidayWork'&&r.status!=='rejected'),canPaid=c.dk.kind==='work'&&!multi&&!(lv);
+  const EOa=toMin(s.earlyOtEnd||'08:00'),inA=p.in?toMin(p.in):9999;const canEarly=c.dk.kind==='work'&&inA<EOa&&!dayReq.some(r=>r.type==='earlyOt'&&r.status!=='rejected'),canWc=c.dk.kind==='work'&&!lv&&!dayReq.some(r=>(r.type==='workChange'&&r.status!=='rejected')||(r.status==='pending'&&REQ[r.type]&&REQ[r.type].leave));
+  const canOt=c.done&&c.dk.kind==='work'&&(c.ot-(c.earlyOt||0))>0&&!dayReq.some(r=>r.type==='overtime'&&r.status!=='rejected'),canHw=c.done&&c.dk.kind!=='work'&&!dayReq.some(r=>r.type==='holidayWork'&&r.status!=='rejected'),canPaid=c.dk.kind==='work'&&!multi&&!(lv)&&!dayReq.some(r=>r.status==='pending'&&REQ[r.type]&&(REQ[r.type].leave||REQ[r.type].workchg));
   const grant=`<select id="ad-gr-${i}" onchange="App.adGrant(${i},this.value)" style="font-size:12px;padding:3px 6px;margin-left:4px"><option value="">＋許可を登録</option>${canOt?`<option value="overtime">残業申請</option>`:''}${canEarly?`<option value="earlyOt">早出残業</option>`:''}${canPaid?`<option value="paid">有給休暇</option>`:''}${canWc?`<option value="workChange">勤務変更届（出張など）</option>`:''}${canHw?`<option value="holidayWork">休日出勤申請</option>`:''}</select>`;
   S.adRows[S.adRows.length-1].ot={from:c.done?hmOf(c.endAdj||0):'',to:p.out||''};S.adRows[S.adRows.length-1].hw={from:p.in||'',to:p.out||''};S.adRows[S.adRows.length-1].eo={from:p.in||'',to:hmOf(EOa)};
   const inp=(id,val,extra)=>`<input id="ad-${id}-${i}" value="${esc(val==null?'':val)}" oninput="App.adDirty(${i})" ${extra||''}>`;
@@ -1095,6 +1105,8 @@ const App={
   finally{S.syncing=false;syncUI();}},
  go(v){S.reqPre=null;S.view=v;S.period=null;if(v!=='timesheet')S.tsEmp=null;render();window.scrollTo(0,0);},
  close(){document.getElementById('modal').innerHTML='';},
+ async saveNote(clear){const text=clear?'':v('note-text');if(!clear&&!text)return toast('お知らせを入力してください','err');const s=Object.assign({},st(),{dailyNote:text?{date:today(),text,by:me().name,at:new Date().toISOString()}:null});
+  try{const x=await call('save',{coll:'settings',rec:s},clear?'お知らせを消しました':'お知らせを表示しました');S.data.settings=x;invalidate();render();}catch(e){}},
  punchOut(noIn){if(!noIn)return App.punch('out');modal('出勤の打刻がありません','<p>出勤の打刻がありませんが退勤を打刻しますか？</p><p class="sub">退勤だけ記録されます。出勤の時刻は、あとで勤務表の「修正申請」から申請してください。</p>',`<button class="btn primary" onclick="App.close();App.punch('out')">退勤を打刻する</button>`);},
  async punch(kind){try{const rec=await call('punch',{kind},{in:'出勤を記録しました',out:'退勤を記録しました。お疲れさまでした',goOut:'外出を記録しました。いってらっしゃい',back:'戻りを記録しました'}[kind]);merge('punches',rec);render();}catch(e){}},
  shiftPeriod(n){S.period=shiftKey(S.period||periodKeyOf(today(),st()),n);render();},
