@@ -111,12 +111,12 @@ textarea{min-height:70px;resize:vertical}
 <script>
 'use strict';
 /* =========================================================
-   SANEI 勤怠管理 ver.0.0.3（GitHub版 index.html）
+   SANEI 勤怠管理 ver.0.0.4（GitHub版 index.html）
    ・データ保存先：ローカル（このPCのブラウザ）または GAS＋スプレッドシート
    ・GASの専用リンク：index.html?gas=（GASのURL）で接続先を自動設定
    ========================================================= */
 const APP_VER='22';
-const APP_DISP='0.0.3'; /* 次回から 0.0.1, 0.0.2 … と上げる */
+const APP_DISP='0.0.4'; /* 次回から 0.0.1, 0.0.2 … と上げる */
 const AUTO_SYNC_MIN=3; /* 自動で読み直す間隔（分） */ /* 画面に出すバージョン（ver.0 から） */
 const LS_DATA='sanei_kintai_data_v4',LS_CONN='sanei_kintai_conn_v1',LS_SESS='sanei_kintai_sess_v3';
 
@@ -684,8 +684,11 @@ function myIssues(emp){
   const p=idx().get(emp.id+'|'+d),lv=leaveMap().get(emp.id+'|'+d),dk=dayKind(d,s);
   if(d===t&&!(p&&p.out))continue;
   if(dk.kind!=='work'){continue;}
-  if(lv&&lv.wc)continue;
-  if(has(d,['workChange']))continue;
+  if((lv&&lv.wc)||has(d,['workChange'])){
+   const wr=reqs.find(r=>r.type==='workChange'&&r.status==='approved'&&r.date<=d&&(r.dateTo||r.date)>=d);
+   if(wr&&p&&p.in&&p.out&&!S.data.requests.some(x=>x.type==='cancel'&&x.targetId===wr.id&&x.status==='pending')){
+    const c0=calcDay(p,d,s,null);if(c0.done&&c0.ot>0)out.push({d,type:'wcot',msg:`勤務変更届の日に残業があります（${fmtH(c0.ot)}）。出張などに行かなかった場合は勤務変更届の取消を申請し、残業申請をしてください`,reqId:wr.id});}
+   continue;}
   if(lv&&!lv.half){
    if(p&&(p.in||p.out)&&!has(d,['correction'])){const lr=S.data.requests.find(r=>r.empId===emp.id&&r.status==='approved'&&r.type===lv.type&&r.date<=d&&(r.dateTo||r.date)>=d);
     const pc=lr&&S.data.requests.some(x=>x.type==='cancel'&&x.targetId===lr.id&&x.status==='pending');
@@ -710,7 +713,7 @@ function issuesCard(emp){
  return`<div style="margin-top:16px;border:1.5px solid #fca5a5;background:#fef2f2;border-radius:12px;padding:12px 16px">
 <div style="font-weight:800;color:#b91c1c;margin-bottom:6px">⚠ 確認が必要です（${L.length}件）</div>
 <div style="max-height:250px;overflow:auto">${L.map(x=>`<div style="display:flex;align-items:center;gap:10px;padding:5px 0;border-top:1px solid #fecaca;flex-wrap:wrap"><b style="min-width:76px">${fmtD(x.d)}</b><span style="flex:1;color:#7f1d1d">${esc(x.msg)}</span>
-${x.type==='leavework'?`${x.reqId?`<button class="btn sm danger" onclick="App.reqCancel('${x.reqId}')">${esc(x.label)}を取り消す（出勤した）</button>`:''}<button class="btn sm" onclick="App.punchVoid('${x.d}')">打刻を取り消す（休んだ）</button>`:x.type==='otnone'?(x.pending?`<button class="btn sm danger" onclick="App.cancelReq('${x.reqId}')">${esc(x.rlabel||'残業申請')}を取り消す</button>`:`<button class="btn sm danger" onclick="App.reqCancel('${x.reqId}')">取消を申請</button>`):x.type==='ot'?`<button class="btn sm danger" onclick="App.fixOt('${x.d}','${x.from||''}','${x.to||''}')">残業申請する</button>`:x.type==='early'?`<button class="btn sm danger" onclick="App.fixOt('${x.d}','${x.from||''}','${x.to||''}','earlyOt')">早出残業を申請する</button>`:`<button class="btn sm danger" onclick="App.editDay('${emp.id}','${x.d}')">打刻修正を申請</button>${x.type==='short'?`<button class="btn sm" onclick="App.fixLeave('${x.d}')">半休・休暇を申請</button>`:''}`}</div>`).join('')}</div>
+${x.type==='wcot'?`<button class="btn sm danger" onclick="App.reqCancel('${x.reqId}')">勤務変更届の取消を申請</button>`:x.type==='leavework'?`${x.reqId?`<button class="btn sm danger" onclick="App.reqCancel('${x.reqId}')">${esc(x.label)}を取り消す（出勤した）</button>`:''}<button class="btn sm" onclick="App.punchVoid('${x.d}')">打刻を取り消す（休んだ）</button>`:x.type==='otnone'?(x.pending?`<button class="btn sm danger" onclick="App.cancelReq('${x.reqId}')">${esc(x.rlabel||'残業申請')}を取り消す</button>`:`<button class="btn sm danger" onclick="App.reqCancel('${x.reqId}')">取消を申請</button>`):x.type==='ot'?`<button class="btn sm danger" onclick="App.fixOt('${x.d}','${x.from||''}','${x.to||''}')">残業申請する</button>`:x.type==='early'?`<button class="btn sm danger" onclick="App.fixOt('${x.d}','${x.from||''}','${x.to||''}','earlyOt')">早出残業を申請する</button>`:`<button class="btn sm danger" onclick="App.editDay('${emp.id}','${x.d}')">打刻修正を申請</button>${x.type==='short'?`<button class="btn sm" onclick="App.fixLeave('${x.d}')">半休・休暇を申請</button>`:''}`}</div>`).join('')}</div>
 <div class="sub" style="margin-top:6px">申請すると、ここから消えて「最近の申請」に「承認待ち」で表示されます。</div></div>`;
 }
 
@@ -871,7 +874,7 @@ function adminDays(){
   const multi=S.data.requests.some(r=>r.empId===emp.id&&r.status==='approved'&&REQ[r.type]&&REQ[r.type].leave&&r.date<=d&&(r.dateTo||r.date)>=d&&(r.dateTo||r.date)!==r.date);
   S.adRows.push({date:d,lv:lv&&!lv.wc?lv.type:'',multi:multi||!!(lv&&lv.wc)});
   const dayReq=S.data.requests.filter(r=>r.empId===emp.id&&(r.status==='pending'||r.status==='approved'||r.status==='rejected')&&r.date<=d&&(r.dateTo||r.date)>=d);
-  const pc=dayReq.map(r=>{const lb=esc((REQ[r.type]?REQ[r.type].label:r.type).replace('（有給）',''));return r.status==='pending'?`<span class="chip warn">${lb}・承認待ち</span><button class="btn sm ok" style="padding:1px 8px" onclick="App.adApprove('${r.id}')">許可</button>`:r.status==='approved'?`<span class="chip ok">${lb}・${r.mode==='admin'?'管理者許可':'承認済'}</span>`:`<span class="chip bad">${lb}・却下</span>`;}).join(' ');
+  const pc=dayReq.map(r=>{const lb=esc((REQ[r.type]?REQ[r.type].label:r.type).replace('（有給）',''));return r.status==='pending'?`<span class="chip warn">${lb}・承認待ち</span><button class="btn sm ok" style="padding:1px 8px" onclick="App.adApprove('${r.id}')">許可</button>`:r.status==='approved'?`<span class="chip ok">${lb}・${r.mode==='admin'?'管理者許可':'承認済'}</span>${CANCELABLE.indexOf(r.type)>=0?`<button class="btn sm" style="padding:1px 8px;color:#b91c1c;border-color:#fca5a5" title="この申請を管理者が取り消します" onclick="App.adCancelReq('${r.id}')">取消</button>`:''}`:`<span class="chip bad">${lb}・却下</span>`;}).join(' ');
   const EOa=toMin(s.earlyOtEnd||'08:00'),inA=p.in?toMin(p.in):9999;const canEarly=c.dk.kind==='work'&&inA<EOa&&!dayReq.some(r=>r.type==='earlyOt'&&r.status!=='rejected'),canWc=c.dk.kind==='work'&&!lv&&!dayReq.some(r=>(r.type==='workChange'&&r.status!=='rejected')||(r.status==='pending'&&REQ[r.type]&&REQ[r.type].leave));
   const canOt=c.done&&c.dk.kind==='work'&&(c.ot-(c.earlyOt||0))>0&&!dayReq.some(r=>r.type==='overtime'&&r.status!=='rejected'),canHw=c.done&&c.dk.kind!=='work'&&!dayReq.some(r=>r.type==='holidayWork'&&r.status!=='rejected'),canPaid=c.dk.kind==='work'&&!multi&&!(lv)&&!dayReq.some(r=>r.status==='pending'&&REQ[r.type]&&(REQ[r.type].leave||REQ[r.type].workchg));
   const grant=`<select id="ad-gr-${i}" onchange="App.adGrant(${i},this.value)" style="font-size:12px;padding:3px 6px;margin-left:4px"><option value="">＋許可を登録</option>${canOt?`<option value="overtime">残業申請</option>`:''}${canEarly?`<option value="earlyOt">早出残業</option>`:''}${canPaid?`<option value="paid">有給休暇</option>`:''}${canWc?`<option value="workChange">勤務変更届（出張など）</option>`:''}${canHw?`<option value="holidayWork">休日出勤申請</option>`:''}</select>`;
@@ -1164,6 +1167,10 @@ const App={
  async savePin(empId){const a=v('pin1'),b=v('pin2');if(a!==b)return toast('2回の入力が一致しません','err');try{await call('setPin',{empId,pin:a},'PINを変更しました');App.close();}catch(e){}},
  adDirtyN(){return document.querySelectorAll('#ad-table tr[data-dirty]').length;},
  adConfirm(){return !App.adDirtyN()||confirm('保存していない変更があります。破棄してよろしいですか？');},
+ async adCancelReq(id){const r=S.data.requests.find(x=>x.id===id);if(!r)return;if(App.adDirtyN()&&!confirm('保存していない変更は破棄されます。続けますか？'))return;
+  const lb=(REQ[r.type]||{}).label||r.type;const multi=(r.dateTo||r.date)!==r.date;
+  if(!confirm(`承認済みの「${lb}」（${fmtD(r.date)}${multi?'〜'+fmtD(r.dateTo):''}）を管理者として取り消しますか？${multi?'\n※ 期間の申請なので、期間ぜんぶが取消になります':''}\n取り消すと、その日は打刻どおりの計算に戻ります。`))return;
+  try{await call('save',{coll:'requests',rec:Object.assign({},r,{status:'canceled',comment:'管理者が取消',decidedAt:new Date().toISOString()})},'取り消しました');S.data=await api('load');invalidate();render();}catch(e){}},
  async adApprove(id){if(App.adDirtyN()&&!confirm('保存していない変更は破棄されます。許可してよろしいですか？'))return;try{await call('decide',{id,status:'approved',comment:'管理者が許可'},'許可しました');S.data=await api('load');invalidate();render();}catch(e){}},
  async adGrant(i,type){if(!type)return;const R0=S.adRows[i];const lb={overtime:'残業申請',earlyOt:'早出残業',paid:'有給休暇',holidayWork:'休日出勤申請',workChange:'勤務変更届'}[type];
   if(App.adDirtyN()&&!confirm('保存していない変更は破棄されます。続けますか？')){document.getElementById('ad-gr-'+i).value='';return;}
